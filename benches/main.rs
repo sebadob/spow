@@ -31,8 +31,8 @@ fn criterion_benchmark(c: &mut Criterion) {
         c.bench_function("work pow v1", |b| b.iter(|| Pow::work(challenge).unwrap()));
     }
 
-    let worked = Pow::work(TEST_CHALLENGES.first().unwrap()).unwrap();
-    println!("{}", worked);
+    let challenge = Pow::with_difficulty(14, 300).unwrap().build_challenge();
+    let worked = Pow::work(&challenge).unwrap();
     Pow::validate(&worked).unwrap();
     c.bench_function("validate pow", |b| {
         b.iter(|| Pow::validate(&worked).unwrap());

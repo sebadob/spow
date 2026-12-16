@@ -1,8 +1,6 @@
-use crate::BitValue;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use chrono::{Duration, Utc};
-use nom::IResult;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt::Display;
@@ -18,6 +16,18 @@ const CHALLENGE_LEN_B64: usize = 43;
 // shortest possible string:
 // 1:20:1702682422:Rhs5wflYb9mpiDQX:F+CSBSpalGG6FvfSUYjN8zw95z/LYd7jnnu+lYhA3wI:0
 const MIN_LEN_VERIFY: usize = 1 + 1 + 2 + 1 + 10 + 1 + SALT_LEN_B64 + 1 + CHALLENGE_LEN_B64 + 1 + 1;
+
+// v2 chains `V2_ROUNDS` solve rounds. Each round appends its solution, separated by `:`, which is
+// therefore reserved and must not appear inside a single solution.
+const V2_ROUNDS: u8 = 4;
+// Per-round difficulty offset for v2, equal to log2(V2_ROUNDS). Subtracting it keeps the total
+// work at V2_ROUNDS * 2^(difficulty - offset), which matches the single-search work of v1 at the
+// same difficulty value.
+const V2_ROUND_DIFFICULTY_OFFSET: u8 = 2;
+// shortest possible v2 string (four single-digit solutions `0:0:0:0`):
+// 2:20:1702682422:Rhs5wflYb9mpiDQX:F+CSBSpalGG6FvfSUYjN8zw95z/LYd7jnnu+lYhA3wI:0:0:0:0
+const MIN_LEN_VERIFY_V2: usize =
+    1 + 1 + 2 + 1 + 10 + 1 + SALT_LEN_B64 + 1 + CHALLENGE_LEN_B64 + 1 + 7;
 
 const DEFAULT_DIFFICULTY: u8 = 20;
 
@@ -110,33 +120,34 @@ impl Pow {
     /// client in the browser. If you however must use JS, which you should only do for a very good
     /// reason, you need a way lower difficulty to not harm the UX.
     pub fn new(valid_seconds: u32) -> Result<Self, PowError> {
-        let salt = Self::salt()?;
-        let expires = Utc::now()
-            .add(Duration::seconds(i64::from(valid_seconds)))
-            .timestamp();
-        let challenge = Self::challenge(1u8, DEFAULT_DIFFICULTY, expires, &salt)?;
-
-        Ok(Self {
-            version: 1,
-            difficulty: DEFAULT_DIFFICULTY,
-            salt,
-            challenge,
-            expires,
-        })
+        Self::build(1, DEFAULT_DIFFICULTY, valid_seconds)
     }
 
     /// Create a new `PoW` with a custom difficulty.
     pub fn with_difficulty(difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
         Self::validate_difficulty(difficulty)?;
+        Self::build(1, difficulty, valid_seconds)
+    }
 
+    /// Create a new v2 `PoW` with a custom difficulty.
+    ///
+    /// v2 chains `V2_ROUNDS` solve rounds. The stored difficulty is the effective difficulty, and
+    /// every round derives a lower per-round difficulty so the total work stays close to v1 at the
+    /// same difficulty value.
+    pub fn with_difficulty_v2(difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
+        Self::validate_difficulty(difficulty)?;
+        Self::build(2, difficulty, valid_seconds)
+    }
+
+    fn build(version: u8, difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
         let salt = Self::salt()?;
         let expires = Utc::now()
             .add(Duration::seconds(i64::from(valid_seconds)))
             .timestamp();
-        let challenge = Self::challenge(1u8, difficulty, expires, &salt)?;
+        let challenge = Self::challenge(version, difficulty, expires, &salt)?;
 
         Ok(Self {
-            version: 1,
+            version,
             difficulty,
             salt,
             challenge,
@@ -189,16 +200,19 @@ impl Pow {
 
     /// Solve the given challenge.
     pub fn work(input: &str) -> Result<String, PowError> {
-        use std::fmt::Write;
-
-        if input.len() < 5 {
+        if input.len() < 2 {
             return Err(PowError::Verify("Invalid input length"));
         }
 
-        let version = &input[..1];
-        if version != "1" {
-            return Err(PowError::Verify("Unknown version"));
+        match &input[..1] {
+            "1" => Self::work_v1(input),
+            "2" => Self::work_v2(input),
+            _ => Err(PowError::Verify("Unknown version")),
         }
+    }
+
+    fn work_v1(input: &str) -> Result<String, PowError> {
+        use std::fmt::Write;
 
         let difficulty = input[2..4].parse::<u8>()?;
         let mut counter: u64 = 0;
@@ -220,14 +234,57 @@ impl Pow {
         }
     }
 
-    #[inline]
-    fn has_leading_zeros(input: &[u8], count: u8) -> bool {
-        Self::parse_bits((input, 0), count).is_ok()
+    fn work_v2(input: &str) -> Result<String, PowError> {
+        use std::fmt::Write;
+
+        let difficulty = input[2..4].parse::<u8>()?;
+        let round_difficulty = Self::round_difficulty(difficulty)?;
+
+        // `input` is the challenge and ends with `:`, so the first solution is appended directly
+        // and each further round is separated by another `:`.
+        let mut solved = input.to_string();
+        for round in 0..V2_ROUNDS {
+            let mut counter: u64 = 0;
+            let mut buf = String::with_capacity(8);
+
+            loop {
+                write!(buf, "{}", counter).unwrap();
+                let hash = Sha256::new()
+                    .chain_update(solved.as_bytes())
+                    .chain_update(buf.as_bytes())
+                    .finalize();
+
+                if Self::has_leading_zeros(hash.as_slice(), round_difficulty) {
+                    solved.push_str(&counter.to_string());
+                    break;
+                }
+
+                counter += 1;
+                buf.clear();
+            }
+
+            if round < V2_ROUNDS - 1 {
+                solved.push(':');
+            }
+        }
+
+        Ok(solved)
     }
 
     #[inline]
-    fn parse_bits(input: BitValue, count: u8) -> IResult<BitValue, u64> {
-        nom::bits::complete::tag(0, count)(input)
+    fn has_leading_zeros(input: &[u8], count: u8) -> bool {
+        let target = u32::from(count);
+        let mut zeros = 0u32;
+        for &byte in input {
+            zeros += byte.leading_zeros();
+            if zeros >= target {
+                return true;
+            }
+            if byte != 0 {
+                return false;
+            }
+        }
+        false
     }
 
     /// Validate a solved `PoW`
@@ -235,17 +292,24 @@ impl Pow {
     /// It will return the challenge after successful validation, which could be used do implement
     /// re-use mechanisms or something like that.
     pub fn validate(input: &str) -> Result<&str, PowError> {
+        if input.len() < 2 {
+            return Err(PowError::Verify("Invalid input length"));
+        }
+
+        match input[..1].parse::<u8>()? {
+            1 => Self::validate_v1(input),
+            2 => Self::validate_v2(input),
+            _ => Err(PowError::Verify("Invalid version")),
+        }
+    }
+
+    fn validate_v1(input: &str) -> Result<&str, PowError> {
         if input.len() < MIN_LEN_VERIFY {
             return Err(PowError::Verify("Invalid input length"));
         }
 
         // example input:
         // 1:20:1702684559:OyYuEP70pUiTa3NK:KLk3tEG+Kn79ROObaRMLptwWzYs4OFSfm0FACdAgQ9g:79715
-
-        let version = input[..1].parse::<u8>()?;
-        if version != 1 {
-            return Err(PowError::Verify("Invalid version"));
-        }
 
         let difficulty = input[2..4].parse::<u8>()?;
         if Self::validate_difficulty(difficulty).is_err() {
@@ -263,7 +327,7 @@ impl Pow {
         let end_challenge = salt_end + CHALLENGE_LEN_B64 + 1;
         let challenge = &input[(salt_end + 1)..end_challenge];
 
-        Self::challenge_verify(version, difficulty, expires, salt, challenge)?;
+        Self::challenge_verify(1, difficulty, expires, salt, challenge)?;
 
         let counter = &input[(end_challenge + 1)..];
         if counter.is_empty() {
@@ -280,6 +344,63 @@ impl Pow {
         }
     }
 
+    fn validate_v2(input: &str) -> Result<&str, PowError> {
+        if input.len() < MIN_LEN_VERIFY_V2 {
+            return Err(PowError::Verify("Invalid input length"));
+        }
+
+        // example input:
+        // 2:20:1702684559:OyYuEP70pUiTa3NK:KLk3tEG+Kn79ROObaRMLptwWzYs4OFSfm0FACdAgQ9g:12:34:56:
+        // 78
+
+        let difficulty = input[2..4].parse::<u8>()?;
+        if Self::validate_difficulty(difficulty).is_err() {
+            return Err(PowError::Verify("Invalid difficulty"));
+        }
+
+        let expires = input[5..15].parse::<i64>()?;
+        let now = Utc::now().timestamp();
+        if now > expires {
+            return Err(PowError::Verify("Pow has expired"));
+        }
+
+        let salt_end = 16 + SALT_LEN_B64;
+        let salt = &input[16..salt_end];
+        let end_challenge = salt_end + CHALLENGE_LEN_B64 + 1;
+        let challenge = &input[(salt_end + 1)..end_challenge];
+
+        Self::challenge_verify(2, difficulty, expires, salt, challenge)?;
+
+        let round_difficulty = Self::round_difficulty(difficulty)?;
+
+        // verify every chained round by hashing the prefix that ends at that round's solution
+        let solutions = &input[(end_challenge + 1)..];
+        let mut pos = end_challenge + 1;
+        let mut seen = 0u8;
+        for solution in solutions.split(':') {
+            if solution.is_empty() {
+                return Err(PowError::Verify("Empty solution"));
+            }
+            seen += 1;
+            if seen > V2_ROUNDS {
+                return Err(PowError::Verify("Too many solutions"));
+            }
+
+            pos += solution.len();
+            let hash = Sha256::digest(&input.as_bytes()[..pos]);
+            if !Self::has_leading_zeros(hash.as_slice(), round_difficulty) {
+                return Err(PowError::Verify("Invalid PoW"));
+            }
+            pos += 1;
+        }
+
+        if seen != V2_ROUNDS {
+            return Err(PowError::Verify("Too few solutions"));
+        }
+
+        Ok(challenge)
+    }
+
     #[inline]
     fn validate_difficulty(difficulty: u8) -> Result<(), PowError> {
         if (10u8..99).contains(&difficulty) {
@@ -287,6 +408,18 @@ impl Pow {
         } else {
             Err(PowError::Difficulty("Difficulty must be between 10 and 99"))
         }
+    }
+
+    /// Derive the per-round difficulty for v2 from the effective difficulty.
+    ///
+    /// Each of the `V2_ROUNDS` searches needs `2^round_difficulty` trials, so subtracting
+    /// `V2_ROUND_DIFFICULTY_OFFSET` keeps the total work close to the single-search work of v1 at
+    /// the same difficulty value.
+    #[inline]
+    fn round_difficulty(difficulty: u8) -> Result<u8, PowError> {
+        difficulty
+            .checked_sub(V2_ROUND_DIFFICULTY_OFFSET)
+            .ok_or(PowError::Verify("Difficulty too low for the round count"))
     }
 }
 
@@ -307,19 +440,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_bits() {
-        assert!(Pow::parse_bits((&[0b0001_1111], 0), 1).is_ok());
-        assert!(Pow::parse_bits((&[0b0001_1111], 0), 2).is_ok());
-        assert!(Pow::parse_bits((&[0b0001_1111], 0), 3).is_ok());
-
-        assert!(Pow::parse_bits((&[0b0001_1111], 0), 4).is_err());
-        assert!(Pow::parse_bits((&[0b0001_1111], 0), 5).is_err());
-        assert!(Pow::parse_bits((&[0b0001_1111], 0), 6).is_err());
-        assert!(Pow::parse_bits((&[0b0001_1111], 0), 7).is_err());
-        assert!(Pow::parse_bits((&[0b0001_1111], 0), 8).is_err());
-    }
-
-    #[test]
     fn test_hash() {
         // for _ in 0..20 {
         Pow::init(SECRET.to_string());
@@ -335,5 +455,20 @@ mod tests {
 
         // verify the result
         assert!(Pow::validate(&res).is_ok());
+    }
+
+    #[test]
+    fn test_hash_v2() {
+        Pow::init(SECRET.to_string());
+        let pow = Pow::with_difficulty_v2(12, 60).unwrap();
+
+        let pow_challenge = pow.to_string();
+        // work and find the chained solutions
+        let res = Pow::work(&pow_challenge).unwrap();
+
+        // verify the result and that it carries the effective difficulty
+        assert!(res.starts_with("2:12:"));
+        assert!(Pow::validate(&res).is_ok());
+        assert_eq!(pow_challenge, format!("{pow}"));
     }
 }

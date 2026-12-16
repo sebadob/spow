@@ -1,5 +1,3 @@
-use crate::BitValue;
-use nom::IResult;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
@@ -36,10 +34,16 @@ pub fn pow_work(input: &str) -> Result<String, String> {
 
 #[inline]
 fn has_leading_zeros(input: &[u8], count: u8) -> bool {
-    parse_bits((input, 0), count).is_ok()
-}
-
-#[inline]
-fn parse_bits(input: BitValue, count: u8) -> IResult<BitValue, u64> {
-    nom::bits::complete::tag(0, count)(input)
+    let target = u32::from(count);
+    let mut zeros = 0u32;
+    for &byte in input {
+        zeros += byte.leading_zeros();
+        if zeros >= target {
+            return true;
+        }
+        if byte != 0 {
+            return false;
+        }
+    }
+    false
 }
