@@ -20,8 +20,8 @@ fn main() -> Result<(), spow::pow::PowError> {
     let it = args
         .next()
         .expect("provide the number of iterations as arg")
-        .parse::<u64>()
-        .expect("the number of iterations cannot be parsed to u64 value");
+        .parse::<usize>()
+        .expect("the number of iterations cannot be parsed to usize value");
     if it == 0 {
         panic!("The iterations (second arg) must not be 0");
     }
@@ -33,7 +33,7 @@ fn main() -> Result<(), spow::pow::PowError> {
 
     Pow::init_random()?;
 
-    let mut durations = Vec::with_capacity(it as usize);
+    let mut durations = Vec::with_capacity(it);
 
     for i in 0..it {
         let p = Pow::with_difficulty(difficulty, 60)?;
@@ -42,7 +42,7 @@ fn main() -> Result<(), spow::pow::PowError> {
         let start = Instant::now();
         let res = Pow::work(&challenge)?;
 
-        let millis = start.elapsed().as_millis() as u64;
+        let millis = start.elapsed().as_millis();
         durations.push(millis);
 
         println!("{}: {}", i, res);
@@ -50,10 +50,17 @@ fn main() -> Result<(), spow::pow::PowError> {
 
     durations.sort_unstable();
 
-    let get_percentile = |p: f64| -> u64 {
+    let get_percentile = |p: f64| -> u128 {
         if durations.is_empty() {
             return 0;
         }
+        // Benchmark percentile index: iteration counts stay far below 2^53, so the f64 rounding is
+        // exact enough here and the index is always a valid position in the sorted slice.
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
         let idx = ((durations.len() as f64 - 1.0) * p).round() as usize;
         durations[idx]
     };
@@ -65,7 +72,7 @@ fn main() -> Result<(), spow::pow::PowError> {
     let p99_9 = get_percentile(0.999);
 
     println!(
-        r#"
+        "
     After {it} iterations with difficulty {difficulty}:
 
     p50:    {p50} ms
@@ -73,7 +80,7 @@ fn main() -> Result<(), spow::pow::PowError> {
     p95:    {p95} ms
     p99:    {p99} ms
     p99.9:  {p99_9} ms
-    "#
+    "
     );
 
     Ok(())

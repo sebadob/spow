@@ -1,6 +1,6 @@
 [package]
 name = "spow"
-version = "0.7.0"
+version = "0.8.0-20261216"
 edition = "2024"
 rust-version = "1.85.1"
 license = "Apache-2.0"
@@ -15,18 +15,37 @@ repository = "https://github.com/sebadob/spow"
 inherits = "release"
 
 [package.metadata.docs.rs]
-targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "wasm32-unknown-unknown"]
+targets = [
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "wasm32-unknown-unknown",
+]
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+
+# Permanently allowed (intentional disagreement with pedantic)
+assert_is_empty = "allow"
+manual_assert = "allow"
+missing_errors_doc = "allow"
+needless_pass_by_value = "allow"
+similar_names = "allow"
+struct_excessive_bools = "allow"
+struct_field_names = "allow"
+too_many_lines = "allow"
+uninlined_format_args = "allow"
 
 [features]
 default = []
 
 client = []
 server = [
-    "dep:base64",
-    "dep:chrono",
-    "dep:serde",
-    "dep:thiserror",
-    "dep:getrandom",
+  "dep:base64",
+  "dep:chrono",
+  "dep:serde",
+  "dep:thiserror",
+  "dep:getrandom",
 ]
 
 [dependencies]
@@ -55,3 +74,4 @@ criterion = { version = "0.5.1", features = ["html_reports"] }
 [[bench]]
 name = "main"
 harness = false
+required-features = ["server"]

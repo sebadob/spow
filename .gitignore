@@ -2,3 +2,4 @@
 tools
 Cargo.lock
 .idea
+.ait/

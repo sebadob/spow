@@ -34,12 +34,12 @@ pub fn pow_work(input: &str) -> Result<String, String> {
     }
 }
 
-#[inline(always)]
+#[inline]
 fn has_leading_zeros(input: &[u8], count: u8) -> bool {
     parse_bits((input, 0), count).is_ok()
 }
 
-#[inline(always)]
+#[inline]
 fn parse_bits(input: BitValue, count: u8) -> IResult<BitValue, u64> {
     nom::bits::complete::tag(0, count)(input)
 }

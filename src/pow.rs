@@ -43,10 +43,11 @@ impl From<ParseIntError> for PowError {
 
 /// A Proof of Work which is compute-heavy to solve.
 ///
-/// A higher difficulty will increase the calculation time for solving the Proof of Work to grow exponentially.
-/// The validation on the server side will always be `O(1)`, no matter how high the difficulty has been set.
+/// A higher difficulty will increase the calculation time for solving the Proof of Work to grow
+/// exponentially. The validation on the server side will always be `O(1)`, no matter how high the
+/// difficulty has been set.
 ///
-/// The PoW itself is a modified version of the very popular Hashcat algorithm.
+/// The `PoW` itself is a modified version of the very popular Hashcat algorithm.
 ///
 /// You must call either `Pow::init()` or `Pow::init_random()` once at application startup.
 #[derive(Debug, Serialize, Deserialize)]
@@ -69,14 +70,15 @@ impl Display for Pow {
 }
 
 impl Pow {
-    /// Build the challenge for the client from this PoW. This will lead to the same result as just calling
-    /// `.to_string()` on a PoW. You can use either one.
+    /// Build the challenge for the client from this `PoW`. This will lead to the same result as
+    /// just calling `.to_string()` on a `PoW`. You can use either one.
+    #[must_use]
     pub fn build_challenge(&self) -> String {
         self.to_string()
     }
 
-    /// Static initializer for the secret used on the server-side. This must be called once at application start up
-    /// before you can create any PoW's.
+    /// Static initializer for the secret used on the server-side. This must be called once at
+    /// application start up before you can create any `PoW`'s.
     pub fn init(secret: String) {
         let _ = SECRET.set(secret);
     }
@@ -94,23 +96,23 @@ impl Pow {
         Ok(())
     }
 
-    #[inline(always)]
+    #[inline]
     fn get_secret() -> Result<&'static String, PowError> {
         SECRET.get().ok_or(PowError::Init)
     }
 
-    /// Create a new PoW which will be valid for the given amount of seconds.
+    /// Create a new `PoW` which will be valid for the given amount of seconds.
     ///
-    /// Choose a validity as short as possible and as long as needed to prevent PoW re-use without the need for a local
-    /// cache with recently used PoW's.
+    /// Choose a validity as short as possible and as long as needed to prevent `PoW` re-use without
+    /// the need for a local cache with recently used `PoW`'s.
     ///
-    /// The default difficulty of `20` will be chosen, which is reasonable if you use the wasm client in the browser.
-    /// If you however must use JS, which you should only do for a very good reason, you need a way lower difficulty
-    /// to not harm the UX.
+    /// The default difficulty of `20` will be chosen, which is reasonable if you use the wasm
+    /// client in the browser. If you however must use JS, which you should only do for a very good
+    /// reason, you need a way lower difficulty to not harm the UX.
     pub fn new(valid_seconds: u32) -> Result<Self, PowError> {
         let salt = Self::salt()?;
         let expires = Utc::now()
-            .add(Duration::seconds(valid_seconds as i64))
+            .add(Duration::seconds(i64::from(valid_seconds)))
             .timestamp();
         let challenge = Self::challenge(1u8, DEFAULT_DIFFICULTY, expires, &salt)?;
 
@@ -123,13 +125,13 @@ impl Pow {
         })
     }
 
-    /// Create a new PoW with a custom difficulty.
+    /// Create a new `PoW` with a custom difficulty.
     pub fn with_difficulty(difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
         Self::validate_difficulty(difficulty)?;
 
         let salt = Self::salt()?;
         let expires = Utc::now()
-            .add(Duration::seconds(valid_seconds as i64))
+            .add(Duration::seconds(i64::from(valid_seconds)))
             .timestamp();
         let challenge = Self::challenge(1u8, difficulty, expires, &salt)?;
 
@@ -142,14 +144,14 @@ impl Pow {
         })
     }
 
-    #[inline(always)]
+    #[inline]
     fn salt() -> Result<String, PowError> {
         let mut buf = [0u8; 12];
         getrandom::fill(&mut buf).map_err(|_| PowError::Randomize)?;
         Ok(STANDARD_NO_PAD.encode(buf))
     }
 
-    #[inline(always)]
+    #[inline]
     fn challenge(
         version: u8,
         difficulty: u8,
@@ -169,7 +171,7 @@ impl Pow {
         Ok(b64)
     }
 
-    #[inline(always)]
+    #[inline]
     fn challenge_verify(
         version: u8,
         difficulty: u8,
@@ -218,17 +220,17 @@ impl Pow {
         }
     }
 
-    #[inline(always)]
+    #[inline]
     fn has_leading_zeros(input: &[u8], count: u8) -> bool {
         Self::parse_bits((input, 0), count).is_ok()
     }
 
-    #[inline(always)]
+    #[inline]
     fn parse_bits(input: BitValue, count: u8) -> IResult<BitValue, u64> {
         nom::bits::complete::tag(0, count)(input)
     }
 
-    /// Validate a solved PoW
+    /// Validate a solved `PoW`
     ///
     /// It will return the challenge after successful validation, which could be used do implement
     /// re-use mechanisms or something like that.
@@ -278,12 +280,12 @@ impl Pow {
         }
     }
 
-    #[inline(always)]
+    #[inline]
     fn validate_difficulty(difficulty: u8) -> Result<(), PowError> {
-        if !(10u8..99).contains(&difficulty) {
-            Err(PowError::Difficulty("Difficulty must be between 10 and 99"))
-        } else {
+        if (10u8..99).contains(&difficulty) {
             Ok(())
+        } else {
+            Err(PowError::Difficulty("Difficulty must be between 10 and 99"))
         }
     }
 }

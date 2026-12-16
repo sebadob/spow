@@ -28,14 +28,14 @@ fn criterion_benchmark(c: &mut Criterion) {
     Pow::init("MySecureTestSecret1337".to_string());
 
     for challenge in TEST_CHALLENGES.iter().take(5) {
-        c.bench_function("work pow v1", |b| b.iter(|| Pow::work(&challenge).unwrap()));
+        c.bench_function("work pow v1", |b| b.iter(|| Pow::work(challenge).unwrap()));
     }
 
     let worked = Pow::work(TEST_CHALLENGES.first().unwrap()).unwrap();
     println!("{}", worked);
     Pow::validate(&worked).unwrap();
     c.bench_function("validate pow", |b| {
-        b.iter(|| Pow::validate(&worked).unwrap())
+        b.iter(|| Pow::validate(&worked).unwrap());
     });
 }
 
