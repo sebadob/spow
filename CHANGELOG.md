@@ -1,5 +1,13 @@
 # Changelog
 
+## UNRELEASED
+
+- New v2 challenges improve the p99 of solving. They chain four solve rounds, each with a
+  difficulty two levels below the stored effective difficulty, so the total work stays the same as
+  v1 at the same difficulty value. Four short searches have a much lighter tail than one long
+  search, which lowers the worst case solve time noticeably. Verification stays `O(1)`.
+- The benchmark binary now reports p0, p50 and p99 for both v1 and v2 solve and verify times.
+
 ## v0.7.0
 
 - Dependencies were bumped.

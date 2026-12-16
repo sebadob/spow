@@ -70,7 +70,7 @@ getrandom = { version = "0.4", optional = true, features = ["wasm_js"] }
 
 
 [dev-dependencies]
-criterion = { version = "0.5.1", features = ["html_reports"] }
+criterion = { version = "0.8", features = ["html_reports"] }
 
 [[bench]]
 name = "main"
