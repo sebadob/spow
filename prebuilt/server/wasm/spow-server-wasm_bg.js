@@ -119,14 +119,6 @@ export function __wbg___wbindgen_throw_4c88d8bf264fd984(arg0, arg1) {
 export function __wbg_getRandomValues_2dd18d196cda08aa() { return handleError(function (arg0, arg1) {
     globalThis.crypto.getRandomValues(getArrayU8FromWasm0(arg0, arg1));
 }, arguments); }
-export function __wbg_getTime_edc91481cbc4cd78(arg0) {
-    const ret = arg0.getTime();
-    return ret;
-}
-export function __wbg_new_0_36d738a0c8cfac43() {
-    const ret = new Date();
-    return ret;
-}
 export function __wbindgen_generic_0000000000000001(arg0, arg1) {
     // Cast intrinsic for `Ref(String) -> Externref`.
     const ret = getStringFromWasm0(arg0, arg1);

@@ -42,7 +42,7 @@ default = []
 client = []
 server = [
   "dep:base64",
-  "dep:chrono",
+  "dep:jiff",
   "dep:serde",
   "dep:thiserror",
   "dep:getrandom",
@@ -54,7 +54,9 @@ sha2 = { version = "0.11", features = [] }
 
 # server
 base64 = { version = "0.23", optional = true }
-chrono = { version = "0.4.31", optional = true }
+jiff = { version = "1.1", default-features = false, features = [
+  "std",
+], optional = true }
 serde = { version = "1.0.193", optional = true, features = ["derive"] }
 thiserror = { version = "2", optional = true }
 

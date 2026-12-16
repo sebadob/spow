@@ -1,11 +1,10 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt::Display;
 use std::num::ParseIntError;
-use std::ops::Add;
 use std::sync::OnceLock;
 use thiserror::Error;
 
@@ -141,9 +140,8 @@ impl Pow {
 
     fn build(version: u8, difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
         let salt = Self::salt()?;
-        let expires = Utc::now()
-            .add(Duration::seconds(i64::from(valid_seconds)))
-            .timestamp();
+        let expires =
+            (Timestamp::now() + SignedDuration::from_secs(i64::from(valid_seconds))).as_second();
         let challenge = Self::challenge(version, difficulty, expires, &salt)?;
 
         Ok(Self {
@@ -317,7 +315,7 @@ impl Pow {
         }
 
         let expires = input[5..15].parse::<i64>()?;
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         if now > expires {
             return Err(PowError::Verify("Pow has expired"));
         }
@@ -359,7 +357,7 @@ impl Pow {
         }
 
         let expires = input[5..15].parse::<i64>()?;
-        let now = Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         if now > expires {
             return Err(PowError::Verify("Pow has expired"));
         }
@@ -426,14 +424,14 @@ impl Pow {
 #[cfg(test)]
 mod tests {
     use crate::pow::{MIN_LEN_VERIFY, Pow};
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     const SECRET: &str = "MySecureTestSecret1337";
 
     #[test]
     fn test_challenge_verify() {
         Pow::init(SECRET.to_string());
-        let ts = Utc::now().timestamp();
+        let ts = Timestamp::now().as_second();
         let salt = Pow::salt().unwrap();
         let challenge = Pow::challenge(1, 20, ts, &salt).unwrap();
         assert!(Pow::challenge_verify(1, 20, ts, &salt, &challenge).is_ok());
