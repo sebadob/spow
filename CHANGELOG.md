@@ -1,6 +1,6 @@
 # Changelog
 
-## UNRELEASED
+## v0.8.0
 
 New v2 challenges improve the p99 of solving. They chain four solve rounds, each with a difficulty
 two levels below the stored effective difficulty, so the total work stays the same as v1 at the same
