@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.1
+
+Adds additional `is_ascii()` checks for validation and work functions to prevent a possible `panic`
+on forged input from an attacker. This was necessary, because parsers to byte-offset slicing.
+
 ## v0.8.0
 
 New v2 challenges improve the p99 of solving. They chain four solve rounds, each with a difficulty

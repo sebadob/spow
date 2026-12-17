@@ -207,6 +207,11 @@ impl Pow {
 
     /// Solve the given challenge.
     pub fn work(input: &str) -> Result<String, PowError> {
+        // Fixed-offset slicing just like validate(), so non-ASCII input is rejected up front.
+        if !input.is_ascii() {
+            return Err(PowError::Verify("Input must be ASCII"));
+        }
+
         if input.len() < 2 {
             return Err(PowError::Verify("Invalid input length"));
         }
@@ -325,6 +330,14 @@ impl Pow {
     }
 
     fn validate_with<'a>(input: &'a str, secret: &str) -> Result<&'a str, PowError> {
+        // All downstream parsing slices at fixed byte offsets, which panics on char boundaries
+        // when a multibyte char straddles one. A solved PoW is pure ASCII, so reject anything
+        // else before any slicing happens. Control bytes pass this gate, but they cannot panic
+        // either: every later operation is total or returns Err, so they fail verification.
+        if !input.is_ascii() {
+            return Err(PowError::Verify("Input must be ASCII"));
+        }
+
         if input.len() < 2 {
             return Err(PowError::Verify("Invalid input length"));
         }
@@ -566,6 +579,52 @@ mod tests {
                     );
                     input[pos] = 0;
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn test_non_ascii_input_is_rejected_without_panicking() {
+        Pow::init(SECRET.to_string());
+
+        // The reported shape: exactly 78 bytes, starting with a multibyte char.
+        let input = format!("{}{}", '\u{3042}', "a".repeat(75));
+        assert_eq!(input.len(), 78);
+        assert!(Pow::validate(&input).is_err());
+        assert!(Pow::validate_with_secret(&input, SECRET).is_err());
+
+        // A multibyte char straddling the difficulty slice, behind a valid version digit.
+        for pos in [1usize, 3] {
+            let mut bytes = format!("1{}", "a".repeat(77)).into_bytes();
+            bytes[pos..pos + 3].copy_from_slice(b"\xe3\x81\x82");
+            let input = String::from_utf8(bytes).unwrap();
+            assert!(
+                Pow::validate(&input).is_err(),
+                "multibyte char at byte {pos}"
+            );
+        }
+
+        // work() parses challenges the same way and must reject instead of panicking.
+        let input = format!("{}{}", '\u{3042}', "a".repeat(75));
+        assert!(Pow::work(&input).is_err());
+    }
+
+    #[test]
+    fn test_control_bytes_never_panic() {
+        Pow::init(SECRET.to_string());
+
+        // std's is_ascii() lets every control byte through, so the parsers must reject them
+        // cleanly instead of panicking: sweep each control byte through every position of an
+        // otherwise valid-shaped input.
+        for control in (0x00u8..=0x1f).chain([0x7f]) {
+            for pos in 0..78usize {
+                let mut bytes = format!("1{}", "a".repeat(77)).into_bytes();
+                bytes[pos] = control;
+                let input = String::from_utf8(bytes).unwrap();
+                assert!(
+                    Pow::validate(&input).is_err(),
+                    "control byte {control:#04X} at byte {pos}"
+                );
             }
         }
     }
