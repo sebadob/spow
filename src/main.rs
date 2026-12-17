@@ -32,8 +32,8 @@ fn main() -> Result<(), spow::pow::PowError> {
 
     Pow::init_random()?;
 
-    let (v1_solve, v1_verify) = run(difficulty, it, Pow::with_difficulty)?;
-    let (v2_solve, v2_verify) = run(difficulty, it, Pow::with_difficulty_v2)?;
+    let (v1_solve, v1_verify) = run(difficulty, it, Pow::with_difficulty_v1)?;
+    let (v2_solve, v2_verify) = run(difficulty, it, Pow::with_difficulty)?;
 
     println!("v1 (single round):");
     print_row("  solve ", "ms", &v1_solve);

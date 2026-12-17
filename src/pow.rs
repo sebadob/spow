@@ -110,7 +110,7 @@ impl Pow {
         SECRET.get().ok_or(PowError::Init)
     }
 
-    /// Create a new `PoW` which will be valid for the given amount of seconds.
+    /// Create a new v2 `PoW` which will be valid for the given amount of seconds.
     ///
     /// Choose a validity as short as possible and as long as needed to prevent `PoW` re-use without
     /// the need for a local cache with recently used `PoW`'s.
@@ -119,13 +119,7 @@ impl Pow {
     /// client in the browser. If you however must use JS, which you should only do for a very good
     /// reason, you need a way lower difficulty to not harm the UX.
     pub fn new(valid_seconds: u32) -> Result<Self, PowError> {
-        Self::build(1, DEFAULT_DIFFICULTY, valid_seconds)
-    }
-
-    /// Create a new `PoW` with a custom difficulty.
-    pub fn with_difficulty(difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
-        Self::validate_difficulty(difficulty)?;
-        Self::build(1, difficulty, valid_seconds)
+        Self::build(2, DEFAULT_DIFFICULTY, valid_seconds, Self::get_secret()?)
     }
 
     /// Create a new v2 `PoW` with a custom difficulty.
@@ -133,16 +127,43 @@ impl Pow {
     /// v2 chains `V2_ROUNDS` solve rounds. The stored difficulty is the effective difficulty, and
     /// every round derives a lower per-round difficulty so the total work stays close to v1 at the
     /// same difficulty value.
-    pub fn with_difficulty_v2(difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
+    pub fn with_difficulty(difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
         Self::validate_difficulty(difficulty)?;
-        Self::build(2, difficulty, valid_seconds)
+        Self::build(2, difficulty, valid_seconds, Self::get_secret()?)
     }
 
-    fn build(version: u8, difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
+    /// Create a new v1 `PoW` with a custom difficulty.
+    ///
+    /// v1 is the legacy single-round format. The default builders create v2 challenges, which have
+    /// a much lighter solve time tail at the same total work.
+    pub fn with_difficulty_v1(difficulty: u8, valid_seconds: u32) -> Result<Self, PowError> {
+        Self::validate_difficulty(difficulty)?;
+        Self::build(1, difficulty, valid_seconds, Self::get_secret()?)
+    }
+
+    /// Same as `with_difficulty()`, but signs the challenge with the given secret instead of the
+    /// statically initialized one.
+    ///
+    /// Use `validate_with_secret()` with the same secret to validate the solved result.
+    pub fn with_difficulty_and_secret(
+        difficulty: u8,
+        valid_seconds: u32,
+        secret: &str,
+    ) -> Result<Self, PowError> {
+        Self::validate_difficulty(difficulty)?;
+        Self::build(2, difficulty, valid_seconds, secret)
+    }
+
+    fn build(
+        version: u8,
+        difficulty: u8,
+        valid_seconds: u32,
+        secret: &str,
+    ) -> Result<Self, PowError> {
         let salt = Self::salt()?;
         let expires =
             (Timestamp::now() + SignedDuration::from_secs(i64::from(valid_seconds))).as_second();
-        let challenge = Self::challenge(version, difficulty, expires, &salt)?;
+        let challenge = Self::challenge(version, difficulty, expires, &salt, secret);
 
         Ok(Self {
             version,
@@ -161,23 +182,10 @@ impl Pow {
     }
 
     #[inline]
-    fn challenge(
-        version: u8,
-        difficulty: u8,
-        expires: i64,
-        salt: &str,
-    ) -> Result<String, PowError> {
-        let plain = format!(
-            "{}{}{}{}{}",
-            version,
-            difficulty,
-            expires,
-            salt,
-            Self::get_secret()?,
-        );
+    fn challenge(version: u8, difficulty: u8, expires: i64, salt: &str, secret: &str) -> String {
+        let plain = format!("{version}{difficulty}{expires}{salt}{secret}");
         let hash = Sha256::digest(plain.as_bytes());
-        let b64 = STANDARD_NO_PAD.encode(hash.as_slice());
-        Ok(b64)
+        STANDARD_NO_PAD.encode(hash.as_slice())
     }
 
     #[inline]
@@ -187,8 +195,9 @@ impl Pow {
         expires: i64,
         salt: &str,
         challenge: &str,
+        secret: &str,
     ) -> Result<(), PowError> {
-        let b64 = Self::challenge(version, difficulty, expires, salt)?;
+        let b64 = Self::challenge(version, difficulty, expires, salt, secret);
         if challenge == b64.as_str() {
             Ok(())
         } else {
@@ -306,18 +315,28 @@ impl Pow {
     /// It will return the challenge after successful validation, which could be used do implement
     /// re-use mechanisms or something like that.
     pub fn validate(input: &str) -> Result<&str, PowError> {
+        Self::validate_with(input, Self::get_secret()?)
+    }
+
+    /// Same as `validate()`, but verifies against the given secret instead of the statically
+    /// initialized one, matching `with_difficulty_and_secret()`.
+    pub fn validate_with_secret<'a>(input: &'a str, secret: &str) -> Result<&'a str, PowError> {
+        Self::validate_with(input, secret)
+    }
+
+    fn validate_with<'a>(input: &'a str, secret: &str) -> Result<&'a str, PowError> {
         if input.len() < 2 {
             return Err(PowError::Verify("Invalid input length"));
         }
 
         match input[..1].parse::<u8>()? {
-            1 => Self::validate_v1(input),
-            2 => Self::validate_v2(input),
+            1 => Self::validate_v1(input, secret),
+            2 => Self::validate_v2(input, secret),
             _ => Err(PowError::Verify("Invalid version")),
         }
     }
 
-    fn validate_v1(input: &str) -> Result<&str, PowError> {
+    fn validate_v1<'a>(input: &'a str, secret: &str) -> Result<&'a str, PowError> {
         if input.len() < MIN_LEN_VERIFY {
             return Err(PowError::Verify("Invalid input length"));
         }
@@ -341,7 +360,7 @@ impl Pow {
         let end_challenge = salt_end + CHALLENGE_LEN_B64 + 1;
         let challenge = &input[(salt_end + 1)..end_challenge];
 
-        Self::challenge_verify(1, difficulty, expires, salt, challenge)?;
+        Self::challenge_verify(1, difficulty, expires, salt, challenge, secret)?;
 
         let counter = &input[(end_challenge + 1)..];
         if counter.is_empty() {
@@ -358,7 +377,7 @@ impl Pow {
         }
     }
 
-    fn validate_v2(input: &str) -> Result<&str, PowError> {
+    fn validate_v2<'a>(input: &'a str, secret: &str) -> Result<&'a str, PowError> {
         if input.len() < MIN_LEN_VERIFY_V2 {
             return Err(PowError::Verify("Invalid input length"));
         }
@@ -383,7 +402,7 @@ impl Pow {
         let end_challenge = salt_end + CHALLENGE_LEN_B64 + 1;
         let challenge = &input[(salt_end + 1)..end_challenge];
 
-        Self::challenge_verify(2, difficulty, expires, salt, challenge)?;
+        Self::challenge_verify(2, difficulty, expires, salt, challenge, secret)?;
 
         let round_difficulty = Self::round_difficulty(difficulty)?;
 
@@ -449,8 +468,8 @@ mod tests {
         Pow::init(SECRET.to_string());
         let ts = Timestamp::now().as_second();
         let salt = Pow::salt().unwrap();
-        let challenge = Pow::challenge(1, 20, ts, &salt).unwrap();
-        assert!(Pow::challenge_verify(1, 20, ts, &salt, &challenge).is_ok());
+        let challenge = Pow::challenge(1, 20, ts, &salt, SECRET);
+        assert!(Pow::challenge_verify(1, 20, ts, &salt, &challenge, SECRET).is_ok());
     }
 
     #[test]
@@ -474,7 +493,7 @@ mod tests {
     #[test]
     fn test_hash_v2() {
         Pow::init(SECRET.to_string());
-        let pow = Pow::with_difficulty_v2(12, 60).unwrap();
+        let pow = Pow::with_difficulty(12, 60).unwrap();
 
         let pow_challenge = pow.to_string();
         // work and find the chained solutions
@@ -484,6 +503,32 @@ mod tests {
         assert!(res.starts_with("2:12:"));
         assert!(Pow::validate(&res).is_ok());
         assert_eq!(pow_challenge, format!("{pow}"));
+    }
+
+    #[test]
+    fn test_hash_v1() {
+        Pow::init(SECRET.to_string());
+        let pow = Pow::with_difficulty_v1(12, 60).unwrap();
+
+        let pow_challenge = pow.to_string();
+        let res = Pow::work(&pow_challenge).unwrap();
+
+        // the solved result still carries the effective difficulty of the v1 challenge
+        assert!(res.starts_with("1:12:"));
+        assert!(Pow::validate(&res).is_ok());
+    }
+
+    #[test]
+    fn test_hash_custom_secret() {
+        Pow::init(SECRET.to_string());
+        let pow = Pow::with_difficulty_and_secret(12, 60, "custom-secret").unwrap();
+
+        let pow_challenge = pow.to_string();
+        let res = Pow::work(&pow_challenge).unwrap();
+
+        // the given secret validates the result, the static one cannot
+        assert!(Pow::validate_with_secret(&res, "custom-secret").is_ok());
+        assert!(Pow::validate(&res).is_err());
     }
 
     #[test]
