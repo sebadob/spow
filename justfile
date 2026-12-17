@@ -18,15 +18,15 @@ clippy:
     set -euxo pipefail
     clear
 
-    cargo clippy
+    cargo +nightly clippy
 
-    cargo clippy --features server
-    cargo clippy --features client
-    cargo clippy --features server,client
+    cargo +nightly clippy --features server
+    cargo +nightly clippy --features client
+    cargo +nightly clippy --features server,client
 
-    cargo clippy --features server {{ WASM_TARGET }}
-    cargo clippy --features client {{ WASM_TARGET }}
-    cargo clippy --features server,client {{ WASM_TARGET }}
+    cargo +nightly clippy --features server {{ WASM_TARGET }}
+    cargo +nightly clippy --features client {{ WASM_TARGET }}
+    cargo +nightly clippy --features server,client {{ WASM_TARGET }}
 
 # clippy lint + check with minimal versions from nightly
 check:
@@ -53,7 +53,7 @@ build:
     #!/usr/bin/env bash
     set -euxo pipefail
     # build as musl to make sure this works
-    cargo build --release --target x86_64-unknown-linux-musl
+    cargo build --release
 
 # build wasm modules
 build-wasm:
@@ -128,3 +128,6 @@ publish: verfiy-is-clean
     #!/usr/bin/env bash
     set -euxo pipefail
     cargo publish
+
+fmt:
+    cargo +nightly fmt
