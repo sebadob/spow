@@ -6,3 +6,5 @@
 pub mod pow;
 #[cfg(feature = "client")]
 pub mod wasm;
+#[cfg(any(feature = "server", feature = "client"))]
+mod work;

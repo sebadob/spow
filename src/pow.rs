@@ -1,3 +1,4 @@
+use crate::work;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use jiff::{SignedDuration, Timestamp};
@@ -16,13 +17,6 @@ const CHALLENGE_LEN_B64: usize = 43;
 // 1:20:1702682422:Rhs5wflYb9mpiDQX:F+CSBSpalGG6FvfSUYjN8zw95z/LYd7jnnu+lYhA3wI:0
 const MIN_LEN_VERIFY: usize = 1 + 1 + 2 + 1 + 10 + 1 + SALT_LEN_B64 + 1 + CHALLENGE_LEN_B64 + 1 + 1;
 
-// v2 chains `V2_ROUNDS` solve rounds. Each round appends its solution, separated by `:`, which is
-// therefore reserved and must not appear inside a single solution.
-const V2_ROUNDS: u8 = 4;
-// Per-round difficulty offset for v2, equal to log2(V2_ROUNDS). Subtracting it keeps the total
-// work at V2_ROUNDS * 2^(difficulty - offset), which matches the single-search work of v1 at the
-// same difficulty value.
-const V2_ROUND_DIFFICULTY_OFFSET: u8 = 2;
 // shortest possible v2 string (four single-digit solutions `0:0:0:0`):
 // 2:20:1702682422:Rhs5wflYb9mpiDQX:F+CSBSpalGG6FvfSUYjN8zw95z/LYd7jnnu+lYhA3wI:0:0:0:0
 const MIN_LEN_VERIFY_V2: usize =
@@ -217,102 +211,11 @@ impl Pow {
         }
 
         match &input[..1] {
-            "1" => Self::work_v1(input),
-            "2" => Self::work_v2(input),
+            "1" => Ok(work::v1(input, work::difficulty(input)?)),
+            "2" => work::v2(input, work::difficulty(input)?)
+                .ok_or(PowError::Verify("Difficulty too low for the round count")),
             _ => Err(PowError::Verify("Unknown version")),
         }
-    }
-
-    fn work_v1(input: &str) -> Result<String, PowError> {
-        use std::fmt::Write;
-
-        let difficulty = input[2..4].parse::<u8>()?;
-        let mut counter: u64 = 0;
-        let mut buf = String::with_capacity(8);
-
-        loop {
-            write!(buf, "{}", counter).unwrap();
-            let hash = Sha256::new()
-                .chain_update(input.as_bytes())
-                .chain_update(buf.as_bytes())
-                .finalize();
-
-            if Self::has_leading_zeros(hash.as_slice(), difficulty) {
-                return Ok(format!("{}{}", input, counter));
-            }
-
-            counter += 1;
-            buf.clear();
-        }
-    }
-
-    fn work_v2(input: &str) -> Result<String, PowError> {
-        use std::fmt::Write;
-
-        let difficulty = input[2..4].parse::<u8>()?;
-        let round_difficulty = Self::round_difficulty(difficulty)?;
-
-        // `input` is the challenge and ends with `:`, so the first solution is appended directly
-        // and each further round is separated by another `:`.
-        let mut solved = input.to_string();
-        for round in 0..V2_ROUNDS {
-            let mut counter: u64 = 0;
-            let mut buf = String::with_capacity(8);
-
-            loop {
-                write!(buf, "{}", counter).unwrap();
-                let hash = Sha256::new()
-                    .chain_update(solved.as_bytes())
-                    .chain_update(buf.as_bytes())
-                    .finalize();
-
-                if Self::has_leading_zeros(hash.as_slice(), round_difficulty) {
-                    solved.push_str(&counter.to_string());
-                    break;
-                }
-
-                counter += 1;
-                buf.clear();
-            }
-
-            if round < V2_ROUNDS - 1 {
-                solved.push(':');
-            }
-        }
-
-        Ok(solved)
-    }
-
-    /// Returns `true` when the first `count` bits of `input` are all zero.
-    #[doc(hidden)]
-    #[must_use]
-    #[inline]
-    pub fn has_leading_zeros(input: &[u8], count: u8) -> bool {
-        let target = u32::from(count);
-        let mut zeros = 0u32;
-        let mut pos = 0;
-        for chunk in input.chunks_exact(8) {
-            let word = u64::from_be_bytes(chunk.try_into().unwrap());
-            pos += 8;
-            if word != 0 {
-                // The first non-zero word fixes the total, scanning on cannot change it.
-                return zeros + word.leading_zeros() >= target;
-            }
-            zeros += 64;
-            if zeros >= target {
-                return true;
-            }
-        }
-        for &byte in &input[pos..] {
-            if byte != 0 {
-                return zeros + byte.leading_zeros() >= target;
-            }
-            zeros += 8;
-            if zeros >= target {
-                return true;
-            }
-        }
-        false
     }
 
     /// Validate a solved `PoW`
@@ -357,7 +260,7 @@ impl Pow {
         // example input:
         // 1:20:1702684559:OyYuEP70pUiTa3NK:KLk3tEG+Kn79ROObaRMLptwWzYs4OFSfm0FACdAgQ9g:79715
 
-        let difficulty = input[2..4].parse::<u8>()?;
+        let difficulty = work::difficulty(input)?;
         if Self::validate_difficulty(difficulty).is_err() {
             return Err(PowError::Verify("Invalid difficulty"));
         }
@@ -383,7 +286,7 @@ impl Pow {
         // finally, verify the leading zero's
         let hash = Sha256::digest(input.as_bytes());
         let bytes = hash.as_slice();
-        if Self::has_leading_zeros(bytes, difficulty) {
+        if work::has_leading_zeros(bytes, difficulty) {
             Ok(challenge)
         } else {
             Err(PowError::Verify("Invalid PoW"))
@@ -399,7 +302,7 @@ impl Pow {
         // 2:20:1702684559:OyYuEP70pUiTa3NK:KLk3tEG+Kn79ROObaRMLptwWzYs4OFSfm0FACdAgQ9g:12:34:56:
         // 78
 
-        let difficulty = input[2..4].parse::<u8>()?;
+        let difficulty = work::difficulty(input)?;
         if Self::validate_difficulty(difficulty).is_err() {
             return Err(PowError::Verify("Invalid difficulty"));
         }
@@ -417,7 +320,8 @@ impl Pow {
 
         Self::challenge_verify(2, difficulty, expires, salt, challenge, secret)?;
 
-        let round_difficulty = Self::round_difficulty(difficulty)?;
+        let round_difficulty = work::round_difficulty(difficulty)
+            .ok_or(PowError::Verify("Difficulty too low for the round count"))?;
 
         // verify every chained round by hashing the prefix that ends at that round's solution
         let solutions = &input[(end_challenge + 1)..];
@@ -428,19 +332,19 @@ impl Pow {
                 return Err(PowError::Verify("Empty solution"));
             }
             seen += 1;
-            if seen > V2_ROUNDS {
+            if seen > work::V2_ROUNDS {
                 return Err(PowError::Verify("Too many solutions"));
             }
 
             pos += solution.len();
             let hash = Sha256::digest(&input.as_bytes()[..pos]);
-            if !Self::has_leading_zeros(hash.as_slice(), round_difficulty) {
+            if !work::has_leading_zeros(hash.as_slice(), round_difficulty) {
                 return Err(PowError::Verify("Invalid PoW"));
             }
             pos += 1;
         }
 
-        if seen != V2_ROUNDS {
+        if seen != work::V2_ROUNDS {
             return Err(PowError::Verify("Too few solutions"));
         }
 
@@ -454,18 +358,6 @@ impl Pow {
         } else {
             Err(PowError::Difficulty("Difficulty must be between 10 and 99"))
         }
-    }
-
-    /// Derive the per-round difficulty for v2 from the effective difficulty.
-    ///
-    /// Each of the `V2_ROUNDS` searches needs `2^round_difficulty` trials, so subtracting
-    /// `V2_ROUND_DIFFICULTY_OFFSET` keeps the total work close to the single-search work of v1 at
-    /// the same difficulty value.
-    #[inline]
-    fn round_difficulty(difficulty: u8) -> Result<u8, PowError> {
-        difficulty
-            .checked_sub(V2_ROUND_DIFFICULTY_OFFSET)
-            .ok_or(PowError::Verify("Difficulty too low for the round count"))
     }
 }
 
@@ -542,45 +434,6 @@ mod tests {
         // the given secret validates the result, the static one cannot
         assert!(Pow::validate_with_secret(&res, "custom-secret").is_ok());
         assert!(Pow::validate(&res).is_err());
-    }
-
-    #[test]
-    fn test_has_leading_zeros() {
-        // The byte-at-a-time loop that the chunked version must agree with on every input shape.
-        fn reference(input: &[u8], count: u8) -> bool {
-            let target = u32::from(count);
-            let mut zeros = 0u32;
-            for &byte in input {
-                zeros += byte.leading_zeros();
-                if zeros >= target {
-                    return true;
-                }
-                if byte != 0 {
-                    return false;
-                }
-            }
-            false
-        }
-
-        for len in 0..=40usize {
-            for count in 0..=99u8 {
-                let mut input = vec![0u8; len];
-                assert_eq!(
-                    Pow::has_leading_zeros(&input, count),
-                    reference(&input, count),
-                    "all zeros, len={len} count={count}"
-                );
-                for pos in 0..len {
-                    input[pos] = 0x80;
-                    assert_eq!(
-                        Pow::has_leading_zeros(&input, count),
-                        reference(&input, count),
-                        "len={len} count={count} pos={pos}"
-                    );
-                    input[pos] = 0;
-                }
-            }
-        }
     }
 
     #[test]
