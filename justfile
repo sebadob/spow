@@ -18,8 +18,6 @@ clippy:
     set -euxo pipefail
     clear
 
-    cargo +nightly clippy
-
     cargo +nightly clippy --features server
     cargo +nightly clippy --features client
     cargo +nightly clippy --features server,client

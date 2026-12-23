@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.8.2
+
+Fixes a bug where the WASM client could not solve the new v2 challenges.
+
 ## v0.8.1
 
 Adds additional `is_ascii()` checks for validation and work functions to prevent a possible `panic`
